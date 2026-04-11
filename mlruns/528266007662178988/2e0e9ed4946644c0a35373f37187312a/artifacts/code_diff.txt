@@ -1,0 +1,136 @@
+diff --git a/requirements.txt b/requirements.txt
+index c04fa38..bf49584 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,8 +1,8 @@
+ # 核心数据处理与量化库
+-akshare
+-pandas
+-numpy
+-pyqlib
++# akshare
++# pandas
++# numpy
++# pyqlib
+ xgboost
+ catboost
+ 
+diff --git a/roll/config.yaml b/roll/config.yaml
+index 0beb257..749066b 100644
+--- a/roll/config.yaml
++++ b/roll/config.yaml
+@@ -1,8 +1,8 @@
+ # 该文件可被命令行输入覆盖
+ 
+ # 文件夹路径配置
+-uri_folder: "~/.qlibAssistant/mlruns/"
+-analysis_folder: "~/.qlibAssistant/analysis/"
++uri_folder: "/root/autodl-fs/qlibAssistant/mlruns/"
++analysis_folder: "/root/autodl-fs/qlibAssistant/analysis/"
+ provider_uri: "~/.qlib/qlib_data/cn_data/"
+ 
+ # 实验命名配置
+diff --git a/roll/datacli.py b/roll/datacli.py
+index 221c945..b3e1ad3 100644
+--- a/roll/datacli.py
++++ b/roll/datacli.py
+@@ -50,15 +50,43 @@ class DataCLI:
+             "D": proxy_d
+         }
+         use_proxy = proxy_map.get(proxy.upper(), proxy)
++        
++        # 确保临时目录存在
++        tmp_dir = Path("~/tmp").expanduser()
++        tmp_dir.mkdir(parents=True, exist_ok=True)
++        
+         wget_cmd = f"wget --no-proxy {use_proxy}{url} -O ~/tmp/qlib_bin.tar.gz"
+         logger.info(f"使用代理 [{proxy}] 下载数据包...")
+ 
+-        run_command(wget_cmd)
++        returncode, stdout, stderr = run_command(wget_cmd)
++        if returncode != 0:
++            logger.error(f"下载失败: {stderr}")
++            logger.info("尝试不使用代理下载...")
++            wget_cmd = f"wget {url} -O ~/tmp/qlib_bin.tar.gz"
++            returncode, stdout, stderr = run_command(wget_cmd)
++            if returncode != 0:
++                logger.error(f"下载失败: {stderr}")
++                return
++
++        # 检查文件是否存在
++        tar_file = Path("~/tmp/qlib_bin.tar.gz").expanduser()
++        if not tar_file.exists():
++            logger.error(f"下载文件不存在: {tar_file}")
++            return
++        
++        file_size = tar_file.stat().st_size
++        logger.info(f"下载文件大小: {file_size / 1024 / 1024:.2f} MB")
+ 
+         # 确保目标目录存在，再解压
+         target_dir = Path("~/.qlib/qlib_data/cn_data").expanduser()
+         target_dir.mkdir(parents=True, exist_ok=True)
+-        run_command(f"tar -zxvf ~/tmp/qlib_bin.tar.gz -C {target_dir} --strip-components=1")
++        
++        logger.info("开始解压数据包...")
++        returncode, stdout, stderr = run_command(f"tar -zxvf ~/tmp/qlib_bin.tar.gz -C {target_dir} --strip-components=1")
++        if returncode != 0:
++            logger.error(f"解压失败: {stderr}")
++            return
++        
+         logger.info("数据更新完成。")
+         self.status()
+ 
+diff --git a/roll/model_review.py b/roll/model_review.py
+index d11e391..55c3bf0 100644
+--- a/roll/model_review.py
++++ b/roll/model_review.py
+@@ -1,3 +1,5 @@
++from __future__ import annotations
++
+ import re
+ from pathlib import Path
+ from typing import Dict
+diff --git a/roll/myconfig.py b/roll/myconfig.py
+index 6baa408..941e420 100644
+--- a/roll/myconfig.py
++++ b/roll/myconfig.py
+@@ -273,23 +273,22 @@ CSI300_RECORD_LGB_TASK_CONFIG = get_record_lgb_config(handler_kwargs={"instrumen
+ 
+ 
+ def get_model_config(model_name: str):
+-    match model_name:
+-        case "XGBoost":
+-            return XGBOOST_MODEL
+-        case "CatBoost":
+-            return CATBOOST_MODEL
+-        case "KRNN":
+-            return KRNN_MODEL
+-        case "Sandwich":
+-            return SANDWICH_MODEL
+-        case "Linear":
+-            return LINEAR_MODEL
+-        case "DoubleEnsemble":
+-            return DOUBLE_ENSEMBLE_MODEL
+-        case "LightGBM":
+-            return GBDT_MODEL
+-        case _:
+-            raise ValueError(f"Model {model_name} is not supported.")
++    if model_name == "XGBoost":
++        return XGBOOST_MODEL
++    elif model_name == "CatBoost":
++        return CATBOOST_MODEL
++    elif model_name == "KRNN":
++        return KRNN_MODEL
++    elif model_name == "Sandwich":
++        return SANDWICH_MODEL
++    elif model_name == "Linear":
++        return LINEAR_MODEL
++    elif model_name == "DoubleEnsemble":
++        return DOUBLE_ENSEMBLE_MODEL
++    elif model_name == "LightGBM":
++        return GBDT_MODEL
++    else:
++        raise ValueError(f"Model {model_name} is not supported.")
+ 
+ def get_my_config(model_name: str, dataset_name: str, stock_pool: str):
+     handler_kwargs = {"instruments": stock_pool}

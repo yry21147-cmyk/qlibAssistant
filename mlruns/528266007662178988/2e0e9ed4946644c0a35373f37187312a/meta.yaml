@@ -1,0 +1,15 @@
+artifact_uri: file:///root/autodl-fs/qlibAssistant/mlruns/528266007662178988/2e0e9ed4946644c0a35373f37187312a/artifacts
+end_time: 1775846824443
+entry_point_name: ''
+experiment_id: '528266007662178988'
+lifecycle_stage: active
+run_id: 2e0e9ed4946644c0a35373f37187312a
+run_name: mlflow_recorder
+run_uuid: 2e0e9ed4946644c0a35373f37187312a
+source_name: ''
+source_type: 4
+source_version: ''
+start_time: 1775846801052
+status: 3
+tags: []
+user_id: root

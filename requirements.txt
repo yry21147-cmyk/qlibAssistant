@@ -1,8 +1,8 @@
 # 核心数据处理与量化库
-akshare
-pandas
-numpy
-pyqlib
+# akshare
+# pandas
+# numpy
+# pyqlib
 xgboost
 catboost
 

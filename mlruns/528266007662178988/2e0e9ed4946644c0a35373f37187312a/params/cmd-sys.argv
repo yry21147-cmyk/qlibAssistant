@@ -1,0 +1,1 @@
+roll.py --pfx_name=EXP --model_name=Linear --dataset_name=Alpha158 --stock_pool=csi300 --rolling_type=custom train start_custom

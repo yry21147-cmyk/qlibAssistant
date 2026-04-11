@@ -273,23 +273,22 @@ CSI300_RECORD_LGB_TASK_CONFIG = get_record_lgb_config(handler_kwargs={"instrumen
 
 
 def get_model_config(model_name: str):
-    match model_name:
-        case "XGBoost":
-            return XGBOOST_MODEL
-        case "CatBoost":
-            return CATBOOST_MODEL
-        case "KRNN":
-            return KRNN_MODEL
-        case "Sandwich":
-            return SANDWICH_MODEL
-        case "Linear":
-            return LINEAR_MODEL
-        case "DoubleEnsemble":
-            return DOUBLE_ENSEMBLE_MODEL
-        case "LightGBM":
-            return GBDT_MODEL
-        case _:
-            raise ValueError(f"Model {model_name} is not supported.")
+    if model_name == "XGBoost":
+        return XGBOOST_MODEL
+    elif model_name == "CatBoost":
+        return CATBOOST_MODEL
+    elif model_name == "KRNN":
+        return KRNN_MODEL
+    elif model_name == "Sandwich":
+        return SANDWICH_MODEL
+    elif model_name == "Linear":
+        return LINEAR_MODEL
+    elif model_name == "DoubleEnsemble":
+        return DOUBLE_ENSEMBLE_MODEL
+    elif model_name == "LightGBM":
+        return GBDT_MODEL
+    else:
+        raise ValueError(f"Model {model_name} is not supported.")
 
 def get_my_config(model_name: str, dataset_name: str, stock_pool: str):
     handler_kwargs = {"instruments": stock_pool}

@@ -50,15 +50,43 @@ class DataCLI:
             "D": proxy_d
         }
         use_proxy = proxy_map.get(proxy.upper(), proxy)
+        
+        # 确保临时目录存在
+        tmp_dir = Path("~/tmp").expanduser()
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        
         wget_cmd = f"wget --no-proxy {use_proxy}{url} -O ~/tmp/qlib_bin.tar.gz"
         logger.info(f"使用代理 [{proxy}] 下载数据包...")
 
-        run_command(wget_cmd)
+        returncode, stdout, stderr = run_command(wget_cmd)
+        if returncode != 0:
+            logger.error(f"下载失败: {stderr}")
+            logger.info("尝试不使用代理下载...")
+            wget_cmd = f"wget {url} -O ~/tmp/qlib_bin.tar.gz"
+            returncode, stdout, stderr = run_command(wget_cmd)
+            if returncode != 0:
+                logger.error(f"下载失败: {stderr}")
+                return
+
+        # 检查文件是否存在
+        tar_file = Path("~/tmp/qlib_bin.tar.gz").expanduser()
+        if not tar_file.exists():
+            logger.error(f"下载文件不存在: {tar_file}")
+            return
+        
+        file_size = tar_file.stat().st_size
+        logger.info(f"下载文件大小: {file_size / 1024 / 1024:.2f} MB")
 
         # 确保目标目录存在，再解压
         target_dir = Path("~/.qlib/qlib_data/cn_data").expanduser()
         target_dir.mkdir(parents=True, exist_ok=True)
-        run_command(f"tar -zxvf ~/tmp/qlib_bin.tar.gz -C {target_dir} --strip-components=1")
+        
+        logger.info("开始解压数据包...")
+        returncode, stdout, stderr = run_command(f"tar -zxvf ~/tmp/qlib_bin.tar.gz -C {target_dir} --strip-components=1")
+        if returncode != 0:
+            logger.error(f"解压失败: {stderr}")
+            return
+        
         logger.info("数据更新完成。")
         self.status()
 
