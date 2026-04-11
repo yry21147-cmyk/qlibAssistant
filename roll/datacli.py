@@ -78,7 +78,7 @@ class DataCLI:
         logger.info(f"下载文件大小: {file_size / 1024 / 1024:.2f} MB")
 
         # 确保目标目录存在，再解压
-        target_dir = Path("~/.qlib/qlib_data/cn_data").expanduser()
+        target_dir = Path(self.kwargs["provider_uri"]).expanduser()
         target_dir.mkdir(parents=True, exist_ok=True)
         
         logger.info("开始解压数据包...")

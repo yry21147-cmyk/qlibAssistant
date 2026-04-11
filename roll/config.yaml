@@ -3,7 +3,7 @@
 # 文件夹路径配置
 uri_folder: "/root/autodl-fs/qlibAssistant/mlruns/"
 analysis_folder: "/root/autodl-fs/qlibAssistant/analysis/"
-provider_uri: "~/.qlib/qlib_data/cn_data/"
+provider_uri: "/root/autodl-fs/qlibAssistant/qlib_data/cn_data/"
 
 # 实验命名配置
 pfx_name: p
