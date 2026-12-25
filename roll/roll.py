@@ -2,6 +2,10 @@
 # -*- coding: utf-8 -*-
 
 import os
+import sys
+# 添加同级目录到导入路径，优先从本地导入 QLib
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import yaml
 import fire
 from loguru import logger

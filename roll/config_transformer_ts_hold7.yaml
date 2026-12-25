@@ -1,0 +1,108 @@
+# 该文件可被命令行输入覆盖
+# 7天持有版本
+
+# 文件夹路径配置
+uri_folder: "/root/autodl-fs/qlibAssistant/mlruns/"
+analysis_folder: "/root/autodl-fs/qlibAssistant/analysis/"
+provider_uri: "/root/autodl-fs/qlibAssistant/qlib_data/cn_data/"
+
+# 实验命名配置
+pfx_name: ry
+sfx_name: transformer_ts_batch_first_hold7_0412
+
+# 模型与数据集配置
+# model_name: TransformerModel
+# dataset_name: Alpha158Hold7
+
+# 不使用滚动训练
+rolling_type: "none"
+
+# 固定时间段配置
+train_start: "2020-01-01"
+train_end: "2024-12-31"
+valid_start: "2025-01-01"
+valid_end: "2025-12-31"
+test_start: "2026-01-01"
+test_end: "2026-03-31"
+
+# 预测日期区间配置 (替代 test segment)
+# predict_dates:
+#   # - start: 2026-02-03
+#   #   end: 2026-02-03
+
+# 模型过滤器配置 (支持正则表达式)
+# model_filter:
+#   - .*
+
+# # 推荐过滤器配置
+# rec_filter:
+#   - ic: 0.001
+#   - icir: 0.001
+#   - rankic: 0.001
+#   - rankicir: 0.001
+
+# 是否使用时序数据集
+# use_ts_dataset: true
+
+# 时序数据集步长
+# step_len: 20
+
+
+task:
+  model:
+    class: TransformerModel
+    module_path: qlib.contrib.model.pytorch_transformer_ts
+    kwargs:
+      seed: 0
+      n_jobs: 20
+      d_feat: 158
+      d_model: 128
+      batch_size: 2048
+      nhead: 4
+      num_layers: 3
+      dropout: 0.1
+      n_epochs: 100
+      lr: 0.0001
+      early_stop: 10
+      loss: mse
+      optimizer: adam
+      reg: 0.001
+      GPU: 0
+  dataset:
+    class: TSDatasetH
+    module_path: qlib.data.dataset
+    kwargs:
+      step_len: 20
+      handler:
+        class: Alpha158Hold7
+        module_path: qlib.contrib.data.handler
+        kwargs:
+          instruments: csi1800
+          # start_time: 2013-01-01
+          # end_time: 2026-03-31
+          # fit_start_time: 2013-01-01
+          # fit_end_time: 2019-12-31
+          infer_processors:
+            - class: RobustZScoreNorm
+              kwargs:
+                fields_group: feature
+                clip_outlier: true
+            - class: Fillna
+              kwargs:
+                fields_group: feature
+          learn_processors:
+            - class: CSRankNorm
+              kwargs:
+                fields_group: label
+      segments:
+        # train: [2013-01-01, 2019-12-31]
+        # valid: [2020-01-01, 2022-12-31]
+        # test: [2023-01-01, 2026-03-31]
+  record:
+    - class: SignalRecord
+      module_path: qlib.workflow.record_temp
+      kwargs:
+        dataset: <DATASET>
+        model: <MODEL>
+    - class: SigAnaRecord
+      module_path: qlib.workflow.record_temp

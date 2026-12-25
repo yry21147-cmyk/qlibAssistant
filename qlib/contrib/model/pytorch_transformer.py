@@ -16,6 +16,7 @@ from ...log import get_module_logger
 import torch
 import torch.nn as nn
 import torch.optim as optim
+from tqdm import tqdm
 
 from ...model.base import Model
 from ...data.dataset import DatasetH
@@ -101,6 +102,19 @@ class TransformerModel(Model):
 
         raise ValueError("unknown metric `%s`" % self.metric)
 
+    def evaluate(self, pred, label):
+        if isinstance(pred, torch.Tensor):
+            pred = pd.Series(pred.cpu().numpy())
+            label = pd.Series(label.cpu().numpy())
+        
+        pred_rank = pred.rank(pct=True)
+        label_rank = label.rank(pct=True)
+        diff = pred_rank - label_rank
+        MSE = (diff**2).mean()
+        MAE = diff.abs().mean()
+        IC = pred_rank.corr(label_rank, method="spearman")
+        return {"MSE": MSE, "MAE": MAE, "IC": IC}
+
     def train_epoch(self, x_train, y_train):
         x_train_values = x_train.values
         y_train_values = np.squeeze(y_train.values)
@@ -110,7 +124,8 @@ class TransformerModel(Model):
         indices = np.arange(len(x_train_values))
         np.random.shuffle(indices)
 
-        for i in range(len(indices))[:: self.batch_size]:
+        total_batches = len(indices) // self.batch_size
+        for i in tqdm(range(0, len(indices), self.batch_size), total=total_batches, desc="Training batches", leave=False):
             if len(indices) - i < self.batch_size:
                 break
 
@@ -126,18 +141,19 @@ class TransformerModel(Model):
             self.train_optimizer.step()
 
     def test_epoch(self, data_x, data_y):
-        # prepare training data
         x_values = data_x.values
         y_values = np.squeeze(data_y.values)
 
         self.model.eval()
 
-        scores = []
+        preds = []
+        labels = []
         losses = []
 
         indices = np.arange(len(x_values))
 
-        for i in range(len(indices))[:: self.batch_size]:
+        total_batches = len(indices) // self.batch_size
+        for i in tqdm(range(0, len(indices), self.batch_size), total=total_batches, desc="Evaluating batches", leave=False):
             if len(indices) - i < self.batch_size:
                 break
 
@@ -149,10 +165,16 @@ class TransformerModel(Model):
                 loss = self.loss_fn(pred, label)
                 losses.append(loss.item())
 
-                score = self.metric_fn(pred, label)
-                scores.append(score.item())
+                preds.append(pred.detach().cpu())
+                labels.append(label.detach().cpu())
 
-        return np.mean(losses), np.mean(scores)
+        preds = torch.cat(preds, dim=0)
+        labels = torch.cat(labels, dim=0)
+
+        metrics = self.evaluate(preds, labels)
+        metrics["loss"] = np.mean(losses)
+
+        return metrics
 
     def fit(
         self,
@@ -173,39 +195,47 @@ class TransformerModel(Model):
 
         save_path = get_or_create_path(save_path)
         stop_steps = 0
-        train_loss = 0
         best_score = -np.inf
         best_epoch = 0
         evals_result["train"] = []
         evals_result["valid"] = []
 
-        # train
         self.logger.info("training...")
         self.fitted = True
 
-        for step in range(self.n_epochs):
+        for step in tqdm(range(self.n_epochs), desc="Training epochs"):
             self.logger.info("Epoch%d:", step)
             self.logger.info("training...")
             self.train_epoch(x_train, y_train)
             self.logger.info("evaluating...")
-            train_loss, train_score = self.test_epoch(x_train, y_train)
-            val_loss, val_score = self.test_epoch(x_valid, y_valid)
-            self.logger.info("train %.6f, valid %.6f" % (train_score, val_score))
-            evals_result["train"].append(train_score)
-            evals_result["valid"].append(val_score)
+            
+            train_metrics = self.test_epoch(x_train, y_train)
+            val_metrics = self.test_epoch(x_valid, y_valid)
+            
+            self.logger.info(
+                "train MSE: %.6f, MAE: %.6f, IC: %.6f, loss: %.6f"
+                % (train_metrics["MSE"], train_metrics["MAE"], train_metrics["IC"], train_metrics["loss"])
+            )
+            self.logger.info(
+                "valid MSE: %.6f, MAE: %.6f, IC: %.6f, loss: %.6f"
+                % (val_metrics["MSE"], val_metrics["MAE"], val_metrics["IC"], val_metrics["loss"])
+            )
+            
+            evals_result["train"].append(train_metrics)
+            evals_result["valid"].append(val_metrics)
 
-            if val_score > best_score:
-                best_score = val_score
+            if val_metrics["IC"] > best_score:
+                best_score = val_metrics["IC"]
                 stop_steps = 0
                 best_epoch = step
                 best_param = copy.deepcopy(self.model.state_dict())
             else:
                 stop_steps += 1
                 if stop_steps >= self.early_stop:
-                    self.logger.info("early stop")
+                    self.logger.info("early stop @ %d" % step)
                     break
 
-        self.logger.info("best score: %.6lf @ %d" % (best_score, best_epoch))
+        self.logger.info("best IC: %.6lf @ %d" % (best_score, best_epoch))
         self.model.load_state_dict(best_param)
         torch.save(best_param, save_path)
 
@@ -223,7 +253,8 @@ class TransformerModel(Model):
         sample_num = x_values.shape[0]
         preds = []
 
-        for begin in range(sample_num)[:: self.batch_size]:
+        total_batches = (sample_num + self.batch_size - 1) // self.batch_size
+        for begin in tqdm(range(0, sample_num, self.batch_size), total=total_batches, desc="Predicting"):
             if sample_num - begin < self.batch_size:
                 end = sample_num
             else:

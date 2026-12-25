@@ -2,6 +2,8 @@ qlib_score_csv/
 qlib_data/
 review_csv/
 .vscode/
+mlruns/
+analysis/
 **/__pycache__/
 roll/home
 

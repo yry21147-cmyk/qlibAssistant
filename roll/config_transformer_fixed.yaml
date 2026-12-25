@@ -1,0 +1,69 @@
+# 该文件可被命令行输入覆盖
+
+# 文件夹路径配置
+uri_folder: "/root/autodl-fs/qlibAssistant/mlruns/"
+analysis_folder: "/root/autodl-fs/qlibAssistant/analysis/"
+provider_uri: "/root/autodl-fs/qlibAssistant/qlib_data/cn_data/"
+
+# 实验命名配置
+pfx_name: p
+sfx_name: transformer_fixed
+
+# 模型与数据集配置
+model_name: TransformerModel
+dataset_name: Alpha158
+stock_pool: csi1800
+
+# 不使用滚动训练
+rolling_type: "none"
+
+# 固定时间段配置
+train_start: "2013-01-01"
+train_end: "2019-12-31"
+valid_start: "2020-01-01"
+valid_end: "2022-12-31"
+test_start: "2023-01-01"
+test_end: "2026-03-30"
+
+# 预测日期区间配置 (替代 test segment)
+predict_dates:
+  # - start: 2026-02-03
+  #   end: 2026-02-03
+
+# 模型过滤器配置 (支持正则表达式)
+model_filter:
+  - .*
+
+# 推荐过滤器配置
+rec_filter:
+  - ic: 0.001
+  - icir: 0.001
+  - rankic: 0.001
+  - rankicir: 0.001
+
+# 处理器配置
+infer_processors:
+  - class: RobustZScoreNorm
+    kwargs:
+      fields_group: feature
+      clip_outlier: true
+  - class: Fillna
+    kwargs:
+      fields_group: feature
+
+learn_processors:
+  - class: CSRankNorm
+    kwargs:
+      fields_group: label
+
+# Transformer 模型参数
+transformer_model:
+  d_model: 128
+  nhead: 4
+  num_encoder_layers: 3
+  dim_feedforward: 512
+  dropout: 0.1
+  activation: "relu"
+  layer_norm_eps: 1e-5
+  batch_first: true
+  num_layers: 3

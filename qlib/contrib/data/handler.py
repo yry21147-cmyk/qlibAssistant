@@ -155,3 +155,75 @@ class Alpha158(DataHandlerLP):
 class Alpha158vwap(Alpha158):
     def get_label_config(self):
         return ["Ref($vwap, -2)/Ref($vwap, -1) - 1"], ["LABEL0"]
+
+
+class Alpha158Hold7(Alpha158):
+    def get_label_config(self):
+        return ["Ref($close, -8)/Ref($close, -1) - 1"], ["LABEL0"]
+
+
+class Alpha158Hold7vwap(Alpha158):
+    def get_label_config(self):
+        return ["Ref($vwap, -8)/Ref($vwap, -1) - 1"], ["LABEL0"]
+
+
+class Alpha360Hold7(Alpha360):
+    def get_label_config(self):
+        return ["Ref($close, -8)/Ref($close, -1) - 1"], ["LABEL0"]
+
+
+class Alpha360Hold7vwap(Alpha360):
+    def get_label_config(self):
+        return ["Ref($vwap, -8)/Ref($vwap, -1) - 1"], ["LABEL0"]
+
+
+class Alpha158MultiLabel(Alpha158):
+    def get_label_config(self):
+        return [
+            "Ref($close, -2)/Ref($close, -1) - 1",
+            "Ref($close, -8)/Ref($close, -1) - 1",
+            "Ref($close, -31)/Ref($close, -1) - 1",
+        ], [
+            "LABEL_1D",
+            "LABEL_7D",
+            "LABEL_30D",
+        ]
+
+
+class Alpha158MultiLabelVWAP(Alpha158):
+    def get_label_config(self):
+        return [
+            "Ref($vwap, -2)/Ref($vwap, -1) - 1",
+            "Ref($vwap, -8)/Ref($vwap, -1) - 1",
+            "Ref($vwap, -31)/Ref($vwap, -1) - 1",
+        ], [
+            "LABEL_1D",
+            "LABEL_7D",
+            "LABEL_30D",
+        ]
+
+
+class Alpha360MultiLabel(Alpha360):
+    def get_label_config(self):
+        return [
+            "Ref($close, -2)/Ref($close, -1) - 1",
+            "Ref($close, -8)/Ref($close, -1) - 1",
+            "Ref($close, -31)/Ref($close, -1) - 1",
+        ], [
+            "LABEL_1D",
+            "LABEL_7D",
+            "LABEL_30D",
+        ]
+
+
+class Alpha360MultiLabelVWAP(Alpha360):
+    def get_label_config(self):
+        return [
+            "Ref($vwap, -2)/Ref($vwap, -1) - 1",
+            "Ref($vwap, -8)/Ref($vwap, -1) - 1",
+            "Ref($vwap, -31)/Ref($vwap, -1) - 1",
+        ], [
+            "LABEL_1D",
+            "LABEL_7D",
+            "LABEL_30D",
+        ]

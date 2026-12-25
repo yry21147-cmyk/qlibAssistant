@@ -35,3 +35,18 @@ rec_filter:
   - icir: 0.001
   - rankic: 0.001
   - rankicir: 0.001
+
+# 处理器配置
+infer_processors:
+  - class: RobustZScoreNorm
+    kwargs:
+      fields_group: feature
+      clip_outlier: true
+  - class: Fillna
+    kwargs:
+      fields_group: feature
+
+learn_processors:
+  - class: CSRankNorm
+    kwargs:
+      fields_group: label

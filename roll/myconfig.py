@@ -158,6 +158,25 @@ GBDT_MODEL = {
     },
 }
 
+TRANSFORMER_MODEL = {
+    "class": "TransformerModel",
+    "module_path": "qlib.contrib.model.pytorch_transformer",
+    "kwargs": {
+        "d_feat": 158,
+        "d_model": 64,
+        "batch_size": 2048,
+        "nhead": 2,
+        "num_layers": 2,
+        "dropout": 0.1,
+        "n_epochs": 100,
+        "lr": 0.0001,
+        "early_stop": 10,
+        "loss": "mse",
+        "optimizer": "adam",
+        "reg": 1e-3,
+        "GPU": 0,
+    },
+}
 
 SA_RC = {
     "class": "SigAnaRecord",
@@ -178,19 +197,26 @@ RECORD_CONFIG = [
 ]
 
 def get_data_handler_config(
-    start_time="2018-01-01",
-    end_time="2066-08-01",
+    start_time="2015-01-01",
+    end_time="2026-12-31",
     fit_start_time=None, 
     fit_end_time=None,
     instruments=CSI300_MARKET,
+    infer_processors=None,
+    learn_processors=None,
 ):
-    return {
+    config = {
         "start_time": start_time,
         "end_time": end_time,
         "fit_start_time": fit_start_time,
         "fit_end_time": fit_end_time,
         "instruments": instruments,
     }
+    if infer_processors:
+        config["infer_processors"] = infer_processors
+    if learn_processors:
+        config["learn_processors"] = learn_processors
+    return config
 
 def get_dataset_config(
     dataset_class=DATASET_ALPHA158_CLASS,
@@ -223,7 +249,7 @@ def get_dataset_config(
             "handler": {
                 "class": dataset_class,
                 "module_path": "qlib.contrib.data.handler",
-                "kwargs": get_data_handler_config(**kwargs), # 使用填充好日期的 kwargs
+                "kwargs": get_data_handler_config(**kwargs), # 使用 get_data_handler_config 处理 kwargs
             },
             "segments": {
                 "train": train,
@@ -287,13 +313,208 @@ def get_model_config(model_name: str):
         return DOUBLE_ENSEMBLE_MODEL
     elif model_name == "LightGBM":
         return GBDT_MODEL
+    elif model_name == "TransformerModel":
+        return TRANSFORMER_MODEL
     else:
         raise ValueError(f"Model {model_name} is not supported.")
 
-def get_my_config(model_name: str, dataset_name: str, stock_pool: str):
+def get_transformer_ts_model_config():
+    """
+    获取 Transformer 时序模型配置
+    使用 pytorch_transformer_ts.py 作为模型
+    """
+    return {
+        "class": "TransformerModel",
+        "module_path": "qlib.contrib.model.pytorch_transformer_ts",
+        "kwargs": {
+            "seed": 0,
+            "n_jobs": 20,
+            "d_feat": 158,
+            "d_model": 64,
+            "batch_size": 2048,
+            "nhead": 2,
+            "num_layers": 2,
+            "dropout": 0.1,
+            "n_epochs": 100,
+            "lr": 0.0001,
+            "early_stop": 10,
+            "loss": "mse",
+            "optimizer": "adam",
+            "reg": 1e-3,
+            "GPU": 0,
+        },
+    }
+
+def get_ts_dataset_config(
+    dataset_class=DATASET_ALPHA158_CLASS,
+    train=('2008-01-01', '2014-12-31'),
+    valid=('2015-01-01', '2016-12-31'),
+    test=('2017-01-01', '2020-08-01'),
+    step_len=20,
+    handler_kwargs=None,
+):
+    """
+    为 Transformer 时序模型创建数据集配置
+    使用 TSDatasetH 而不是 DatasetH
+    """
+    # 1. 如果没传 handler_kwargs，给个默认字典
+    if handler_kwargs is None:
+        handler_kwargs = {"instruments": CSI300_MARKET}
+    
+    # 为了不修改外部传入的字典，建议 copy 一份
+    kwargs = handler_kwargs.copy()
+
+    # 手动把 train 的时间填进去
+    if "fit_start_time" not in kwargs:
+        kwargs["fit_start_time"] = train[0]
+    
+    if "fit_end_time" not in kwargs:
+        kwargs["fit_end_time"] = train[1]
+    
+    # 为 Transformer 模型添加特定的处理器
+    if "infer_processors" not in kwargs:
+        kwargs["infer_processors"] = [
+            {'class': 'RobustZScoreNorm', 'kwargs': {'fields_group': 'feature', 'clip_outlier': True}},
+            {'class': 'Fillna', 'kwargs': {'fields_group': 'feature'}}
+        ]
+    
+    if "learn_processors" not in kwargs:
+        kwargs["learn_processors"] = [
+            {'class': 'CSRankNorm', 'kwargs': {'fields_group': 'label'}}
+        ]
+    
+    return {
+        "class": "TSDatasetH",
+        "module_path": "qlib.data.dataset",
+        "kwargs": {
+            "step_len": step_len,
+            "handler": {
+                "class": dataset_class,
+                "module_path": "qlib.contrib.data.handler",
+                "kwargs": get_data_handler_config(**kwargs),
+            },
+            "segments": {
+                "train": train,
+                "valid": valid,
+                "test": test,
+            },
+        },
+    }
+
+def get_transformer_ts_task_config(stock_pool=CSI300_MARKET):
+    """
+    获取 Transformer 时序模型的任务配置
+    """
     handler_kwargs = {"instruments": stock_pool}
+    
+    return {
+        "model": get_transformer_ts_model_config(),
+        "dataset": get_ts_dataset_config(
+            dataset_class=DATASET_ALPHA158_CLASS,
+            train=('2008-01-01', '2014-12-31'),
+            valid=('2015-01-01', '2016-12-31'),
+            test=('2017-01-01', '2020-08-01'),
+            step_len=20,
+            handler_kwargs=handler_kwargs
+        ),
+        "record": RECORD_CONFIG,
+    }
+
+def get_my_config(model_name: str, dataset_name: str, stock_pool: str, infer_processors=None, learn_processors=None, use_ts_dataset=False, step_len=20):
+    """
+    获取模型配置
+    
+    Args:
+        model_name: 模型名称
+        dataset_name: 数据集名称
+        stock_pool: 股票池
+        infer_processors: 推理时的预处理器
+        learn_processors: 训练时的预处理器
+        use_ts_dataset: 是否使用时序数据集
+        step_len: 时序数据集的步长
+    
+    Returns:
+        完整的任务配置
+    """
+    handler_kwargs = {"instruments": stock_pool}
+    if infer_processors:
+        handler_kwargs["infer_processors"] = infer_processors
+    if learn_processors:
+        handler_kwargs["learn_processors"] = learn_processors
+    
+    # 根据是否使用时序数据集选择不同的配置函数
+    if use_ts_dataset:
+        dataset_config = get_ts_dataset_config(
+            dataset_class=dataset_name,
+            handler_kwargs=handler_kwargs,
+            step_len=step_len
+        )
+    else:
+        dataset_config = get_dataset_config(dataset_class=dataset_name, handler_kwargs=handler_kwargs)
+    
     return {
         "model": get_model_config(model_name),
-        "dataset": get_dataset_config(dataset_class=dataset_name, handler_kwargs=handler_kwargs),
+        "dataset": dataset_config,
+        "record": RECORD_CONFIG,
+    }
+
+def get_my_config_with_fixed_segments(
+    model_name: str, 
+    dataset_name: str, 
+    stock_pool: str, 
+    train_segment,
+    valid_segment,
+    test_segment,
+    infer_processors=None, 
+    learn_processors=None,
+    use_ts_dataset=False,
+    step_len=20
+):
+    """
+    创建固定时间段的配置，不使用滚动训练
+    
+    Args:
+        model_name: 模型名称
+        dataset_name: 数据集名称
+        stock_pool: 股票池
+        train_segment: 训练时间段，例如 ("2013-01-01", "2019-12-31")
+        valid_segment: 验证时间段，例如 ("2020-01-01", "2022-12-31")
+        test_segment: 测试时间段，例如 ("2023-01-01", "2026-12-31")
+        infer_processors: 推理时的预处理器
+        learn_processors: 训练时的预处理器
+        use_ts_dataset: 是否使用时序数据集
+        step_len: 时序数据集的步长
+    
+    Returns:
+        完整的任务配置
+    """
+    handler_kwargs = {"instruments": stock_pool}
+    if infer_processors:
+        handler_kwargs["infer_processors"] = infer_processors
+    if learn_processors:
+        handler_kwargs["learn_processors"] = learn_processors
+    
+    # 根据是否使用时序数据集选择不同的配置函数
+    if use_ts_dataset:
+        dataset_config = get_ts_dataset_config(
+            dataset_class=dataset_name,
+            train=train_segment,
+            valid=valid_segment,
+            test=test_segment,
+            step_len=step_len,
+            handler_kwargs=handler_kwargs
+        )
+    else:
+        dataset_config = get_dataset_config(
+            dataset_class=dataset_name,
+            train=train_segment,
+            valid=valid_segment,
+            test=test_segment,
+            handler_kwargs=handler_kwargs
+        )
+    
+    return {
+        "model": get_model_config(model_name),
+        "dataset": dataset_config,
         "record": RECORD_CONFIG,
     }

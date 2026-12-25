@@ -176,3 +176,25 @@ cd ./roll && python ./roll.py model selection
 ## Star History
 
 [![Star History Chart](https://api.star-history.com/image?repos=touhoufan2024/qlibAssistant&type=timeline&legend=top-left)](https://www.star-history.com/?repos=touhoufan2024%2FqlibAssistant&type=timeline&legend=top-left)
+
+
+agent下载
+# 第1步：下载数据包
+wget --timeout=60 --tries=3 \
+  https://github.com/chenditc/investment_data/releases/latest/download/qlib_bin.tar.gz \
+  -O /root/tmp/qlib_bin.tar.gz
+
+# 第2步：下载校验清单
+wget --timeout=60 --tries=3 \
+  https://github.com/chenditc/investment_data/releases/latest/download/qlib_bin.manifest.json \
+  -O /root/tmp/qlib_bin.manifest.json
+
+# 第3步：解压
+mkdir -p /root/autodl-fs/qlibAssistant/qlib_data/cn_data
+tar -zxvf /root/tmp/qlib_bin.tar.gz \
+  -C /root/autodl-fs/qlibAssistant/qlib_data/cn_data \
+  --strip-components=1
+
+# 第4步：验证
+echo "最新交易日: $(tail -n 1 /root/autodl-fs/qlibAssistant/qlib_data/cn_data/calendars/day.txt)"
+echo "股票数量: $(ls /root/autodl-fs/qlibAssistant/qlib_data/cn_data/features/ | wc -l)"

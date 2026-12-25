@@ -16,13 +16,14 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import DataLoader
+from tqdm import tqdm
 
-from ...model.base import Model
+from ...model.base import Model, ModelFT
 from ...data.dataset import DatasetH
 from ...data.dataset.handler import DataHandlerLP
 
 
-class TransformerModel(Model):
+class TransformerModel(ModelFT):
     def __init__(
         self,
         d_feat: int = 20,
@@ -64,7 +65,7 @@ class TransformerModel(Model):
             np.random.seed(self.seed)
             torch.manual_seed(self.seed)
 
-        self.model = Transformer(d_feat, d_model, nhead, num_layers, dropout, self.device)
+        self.model = Transformer(d_feat, d_model, nhead, num_layers, dropout, self.device, batch_first=True)
         if optimizer.lower() == "adam":
             self.train_optimizer = optim.Adam(self.model.parameters(), lr=self.lr, weight_decay=self.reg)
         elif optimizer.lower() == "gd":
@@ -99,10 +100,24 @@ class TransformerModel(Model):
 
         raise ValueError("unknown metric `%s`" % self.metric)
 
+    def evaluate(self, pred, label):
+        if isinstance(pred, torch.Tensor):
+            pred = pd.Series(pred.cpu().numpy())
+            label = pd.Series(label.cpu().numpy())
+        
+        pred_rank = pred.rank(pct=True)
+        label_rank = label.rank(pct=True)
+        diff = pred_rank - label_rank
+        MSE = (diff**2).mean()
+        MAE = diff.abs().mean()
+        IC = pred_rank.corr(label_rank, method="spearman")
+        return {"MSE": MSE, "MAE": MAE, "IC": IC}
+
     def train_epoch(self, data_loader):
         self.model.train()
 
-        for data in data_loader:
+        total_batches = len(data_loader)
+        for data in tqdm(data_loader, total=total_batches, desc="Training batches", leave=False):
             feature = data[:, :, 0:-1].to(self.device)
             label = data[:, -1, -1].to(self.device)
 
@@ -117,10 +132,12 @@ class TransformerModel(Model):
     def test_epoch(self, data_loader):
         self.model.eval()
 
-        scores = []
+        preds = []
+        labels = []
         losses = []
 
-        for data in data_loader:
+        total_batches = len(data_loader)
+        for data in tqdm(data_loader, total=total_batches, desc="Evaluating batches", leave=False):
             feature = data[:, :, 0:-1].to(self.device)
             label = data[:, -1, -1].to(self.device)
 
@@ -129,10 +146,16 @@ class TransformerModel(Model):
                 loss = self.loss_fn(pred, label)
                 losses.append(loss.item())
 
-                score = self.metric_fn(pred, label)
-                scores.append(score.item())
+                preds.append(pred.detach().cpu())
+                labels.append(label.detach().cpu())
 
-        return np.mean(losses), np.mean(scores)
+        preds = torch.cat(preds, dim=0)
+        labels = torch.cat(labels, dim=0)
+
+        metrics = self.evaluate(preds, labels)
+        metrics["loss"] = np.mean(losses)
+
+        return metrics
 
     def fit(
         self,
@@ -169,29 +192,38 @@ class TransformerModel(Model):
         self.logger.info("training...")
         self.fitted = True
 
-        for step in range(self.n_epochs):
+        for step in tqdm(range(self.n_epochs), desc="Training epochs"):
             self.logger.info("Epoch%d:", step)
             self.logger.info("training...")
             self.train_epoch(train_loader)
             self.logger.info("evaluating...")
-            train_loss, train_score = self.test_epoch(train_loader)
-            val_loss, val_score = self.test_epoch(valid_loader)
-            self.logger.info("train %.6f, valid %.6f" % (train_score, val_score))
-            evals_result["train"].append(train_score)
-            evals_result["valid"].append(val_score)
+            train_metrics = self.test_epoch(train_loader)
+            val_metrics = self.test_epoch(valid_loader)
+            
+            self.logger.info(
+                "train MSE: %.6f, MAE: %.6f, IC: %.6f, loss: %.6f"
+                % (train_metrics["MSE"], train_metrics["MAE"], train_metrics["IC"], train_metrics["loss"])
+            )
+            self.logger.info(
+                "valid MSE: %.6f, MAE: %.6f, IC: %.6f, loss: %.6f"
+                % (val_metrics["MSE"], val_metrics["MAE"], val_metrics["IC"], val_metrics["loss"])
+            )
+            
+            evals_result["train"].append(train_metrics)
+            evals_result["valid"].append(val_metrics)
 
-            if val_score > best_score:
-                best_score = val_score
+            if val_metrics["IC"] > best_score:
+                best_score = val_metrics["IC"]
                 stop_steps = 0
                 best_epoch = step
                 best_param = copy.deepcopy(self.model.state_dict())
             else:
                 stop_steps += 1
                 if stop_steps >= self.early_stop:
-                    self.logger.info("early stop")
+                    self.logger.info("early stop @ %d" % step)
                     break
 
-        self.logger.info("best score: %.6lf @ %d" % (best_score, best_epoch))
+        self.logger.info("best IC: %.6lf @ %d" % (best_score, best_epoch))
         self.model.load_state_dict(best_param)
         torch.save(best_param, save_path)
 
@@ -208,7 +240,8 @@ class TransformerModel(Model):
         self.model.eval()
         preds = []
 
-        for data in test_loader:
+        total_batches = len(test_loader)
+        for data in tqdm(test_loader, total=total_batches, desc="Predicting"):
             feature = data[:, :, 0:-1].to(self.device)
 
             with torch.no_grad():
@@ -218,47 +251,196 @@ class TransformerModel(Model):
 
         return pd.Series(np.concatenate(preds), index=dl_test.get_index())
 
+    def finetune(
+        self,
+        dataset: DatasetH,
+        evals_result=dict(),
+        save_path=None,
+        finetune_lr=None,
+        finetune_epochs=None,
+    ):
+        """
+        Fine-tune the model on new data.
+        
+        Parameters
+        ----------
+        dataset : DatasetH
+            Dataset for fine-tuning
+        finetune_lr : float, optional
+            Learning rate for fine-tuning (default: use original lr * 0.1)
+        finetune_epochs : int, optional
+            Number of epochs for fine-tuning (default: use original n_epochs // 2)
+        """
+        if not self.fitted:
+            raise ValueError("model is not fitted yet! Please call fit() first.")
+        
+        dl_train = dataset.prepare("train", col_set=["feature", "label"], data_key=DataHandlerLP.DK_L)
+        dl_valid = dataset.prepare("valid", col_set=["feature", "label"], data_key=DataHandlerLP.DK_L)
+
+        if dl_train.empty or dl_valid.empty:
+            raise ValueError("Empty data from dataset, please check your dataset config.")
+
+        dl_train.config(fillna_type="ffill+bfill")
+        dl_valid.config(fillna_type="ffill+bfill")
+
+        train_loader = DataLoader(
+            dl_train, batch_size=self.batch_size, shuffle=True, num_workers=self.n_jobs, drop_last=True
+        )
+        valid_loader = DataLoader(
+            dl_valid, batch_size=self.batch_size, shuffle=False, num_workers=self.n_jobs, drop_last=True
+        )
+
+        save_path = get_or_create_path(save_path)
+        
+        # Fine-tune specific settings
+        orig_lr = self.lr
+        orig_n_epochs = self.n_epochs
+        orig_early_stop = self.early_stop
+        
+        # Use smaller learning rate for fine-tuning
+        if finetune_lr is not None:
+            ft_lr = finetune_lr
+        else:
+            ft_lr = self.lr * 0.1
+        
+        # Use fewer epochs for fine-tuning
+        if finetune_epochs is not None:
+            ft_epochs = finetune_epochs
+        else:
+            ft_epochs = max(10, self.n_epochs // 2)
+        
+        # Update optimizer with new learning rate
+        for param_group in self.train_optimizer.param_groups:
+            param_group['lr'] = ft_lr
+        
+        self.logger.info(f"Fine-tuning with lr={ft_lr}, epochs={ft_epochs}")
+
+        stop_steps = 0
+        best_score = -np.inf
+        best_epoch = 0
+        evals_result["train"] = []
+        evals_result["valid"] = []
+
+        # Keep track of original best params in case fine-tuning makes it worse
+        orig_best_param = copy.deepcopy(self.model.state_dict())
+
+        for step in tqdm(range(ft_epochs), desc="Fine-tuning epochs"):
+            self.logger.info("Finetune Epoch%d:", step)
+            self.logger.info("training...")
+            self.train_epoch(train_loader)
+            self.logger.info("evaluating...")
+            train_metrics = self.test_epoch(train_loader)
+            val_metrics = self.test_epoch(valid_loader)
+            
+            self.logger.info(
+                "train MSE: %.6f, MAE: %.6f, IC: %.6f, loss: %.6f"
+                % (train_metrics["MSE"], train_metrics["MAE"], train_metrics["IC"], train_metrics["loss"])
+            )
+            self.logger.info(
+                "valid MSE: %.6f, MAE: %.6f, IC: %.6f, loss: %.6f"
+                % (val_metrics["MSE"], val_metrics["MAE"], val_metrics["IC"], val_metrics["loss"])
+            )
+            
+            evals_result["train"].append(train_metrics)
+            evals_result["valid"].append(val_metrics)
+
+            if val_metrics["IC"] > best_score:
+                best_score = val_metrics["IC"]
+                stop_steps = 0
+                best_epoch = step
+                best_param = copy.deepcopy(self.model.state_dict())
+            else:
+                stop_steps += 1
+                if stop_steps >= self.early_stop:
+                    self.logger.info("early stop @ %d" % step)
+                    break
+
+        # Compare with original model
+        self.logger.info("Best fine-tune IC: %.6lf @ %d" % (best_score, best_epoch))
+        
+        # Use the better one between original and fine-tuned
+        if best_score > -np.inf:
+            self.model.load_state_dict(best_param)
+            torch.save(best_param, save_path)
+            self.logger.info("Using fine-tuned model")
+        else:
+            self.model.load_state_dict(orig_best_param)
+            self.logger.info("Fine-tuning didn't improve, keeping original model")
+
+        # Restore original settings
+        for param_group in self.train_optimizer.param_groups:
+            param_group['lr'] = orig_lr
+        
+        if self.use_gpu:
+            torch.cuda.empty_cache()
+
 
 class PositionalEncoding(nn.Module):
-    def __init__(self, d_model, max_len=1000):
+    def __init__(self, d_model, max_len=1000, batch_first=True):
         super(PositionalEncoding, self).__init__()
+        self.batch_first = batch_first
         pe = torch.zeros(max_len, d_model)
         position = torch.arange(0, max_len, dtype=torch.float).unsqueeze(1)
         div_term = torch.exp(torch.arange(0, d_model, 2).float() * (-math.log(10000.0) / d_model))
         pe[:, 0::2] = torch.sin(position * div_term)
         pe[:, 1::2] = torch.cos(position * div_term)
-        pe = pe.unsqueeze(0).transpose(0, 1)
+        if self.batch_first:
+            pe = pe.unsqueeze(0)  # [1, T, F]
+        else:
+            pe = pe.unsqueeze(0).transpose(0, 1)  # [T, 1, F]
         self.register_buffer("pe", pe)
 
     def forward(self, x):
-        # [T, N, F]
-        return x + self.pe[: x.size(0), :]
+        # x: [N, T, F] if batch_first else [T, N, F]
+        if self.batch_first:
+            return x + self.pe[:, : x.size(1), :]
+        else:
+            return x + self.pe[: x.size(0), :]
 
 
 class Transformer(nn.Module):
-    def __init__(self, d_feat=6, d_model=8, nhead=4, num_layers=2, dropout=0.5, device=None):
+    def __init__(self, d_feat=6, d_model=8, nhead=4, num_layers=2, dropout=0.5, device=None, batch_first=True):
         super(Transformer, self).__init__()
+        self.batch_first = batch_first
         self.feature_layer = nn.Linear(d_feat, d_model)
-        self.pos_encoder = PositionalEncoding(d_model)
-        self.encoder_layer = nn.TransformerEncoderLayer(d_model=d_model, nhead=nhead, dropout=dropout)
+        self.pos_encoder = PositionalEncoding(d_model, batch_first=batch_first)
+        self.encoder_layer = nn.TransformerEncoderLayer(d_model=d_model, nhead=nhead, dropout=dropout, batch_first=batch_first)
         self.transformer_encoder = nn.TransformerEncoder(self.encoder_layer, num_layers=num_layers)
         self.decoder_layer = nn.Linear(d_model, 1)
         self.device = device
         self.d_feat = d_feat
+        self.printed = False  # 标志变量，用于控制只打印一次
 
     def forward(self, src):
-        # src [N, T, F], [512, 60, 6]
-        src = self.feature_layer(src)  # [512, 60, 8]
-
-        # src [N, T, F] --> [T, N, F], [60, 512, 8]
-        src = src.transpose(1, 0)  # not batch first
-
-        mask = None
-
-        src = self.pos_encoder(src)
-        output = self.transformer_encoder(src, mask)  # [60, 512, 8]
-
-        # [T, N, F] --> [N, T*F]
-        output = self.decoder_layer(output.transpose(1, 0)[:, -1, :])  # [512, 1]
+        # 只打印一次输入维度
+        if not self.printed:
+            print(f"Input shape: {src.shape}")
+            # src [N, T, F], [512, 60, 6]
+            src = self.feature_layer(src)  # [512, 60, 8]
+            print(f"After feature layer: {src.shape}")
+            # No need to transpose when batch_first=True
+            mask = None
+            src = self.pos_encoder(src)
+            print(f"After positional encoding: {src.shape}")
+            output = self.transformer_encoder(src, mask)
+            print(f"After transformer encoder: {output.shape}")
+            # [N, T, F] --> [N, F] (average pooling over time)
+            output = torch.mean(output, dim=1)
+            print(f"After average pooling: {output.shape}")
+            # [N, F] --> [N, 1]
+            output = self.decoder_layer(output)
+            print(f"After decoder layer: {output.shape}")
+            self.printed = True
+        else:
+            # src [N, T, F], [512, 60, 6]
+            src = self.feature_layer(src)  # [512, 60, 8]
+            # No need to transpose when batch_first=True
+            mask = None
+            src = self.pos_encoder(src)
+            output = self.transformer_encoder(src, mask)
+            # [N, T, F] --> [N, F] (average pooling over time)
+            output = torch.mean(output, dim=1)
+            # [N, F] --> [N, 1]
+            output = self.decoder_layer(output)
 
         return output.squeeze()
